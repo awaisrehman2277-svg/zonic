@@ -2,6 +2,8 @@ name: Build ZONIC APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,7 +19,7 @@ jobs:
       - name: Build
         working-directory: project
         run: gradle assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ZONIC-APK
-          path: project/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" project/app/build/outputs/apk/debug/app-debug.apk --repo "${{ github.repository }}" --title "ZONIC build ${{ github.run_number }}" --notes "Debug APK"
