@@ -52,6 +52,7 @@ internal val Pink = Color(0xFFFF6F8E)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MemoryStore.init(applicationContext)
         setContent { ZonicApp() }
     }
 }
@@ -85,6 +86,7 @@ fun ZonicApp() {
                     when (tab) {
                         0 -> HomeScreen()
                         2 -> VoiceScreen()
+                        3 -> YaadeinScreen()
                         4 -> ChatScreen()
                         else -> Soon(names[tab] + " screen: jald aa raha hai")
                     }
