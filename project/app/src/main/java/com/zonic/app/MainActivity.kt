@@ -84,6 +84,7 @@ fun ZonicApp() {
                 } else {
                     when (tab) {
                         0 -> HomeScreen()
+                        2 -> VoiceScreen()
                         4 -> ChatScreen()
                         else -> Soon(names[tab] + " screen: jald aa raha hai")
                     }
