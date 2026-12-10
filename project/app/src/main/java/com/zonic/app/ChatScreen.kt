@@ -59,7 +59,7 @@ object Store {
     }
 }
 
-private const val MODEL = "gemini-flash-latest"
+private val CHAT_MODELS = listOf("gemini-flash-latest", "gemini-flash-lite-latest")
 
 fun askGemini(key: String, history: List<Msg>): String {
     val contents = JSONArray()
@@ -73,38 +73,51 @@ fun askGemini(key: String, history: List<Msg>): String {
     val body = JSONObject()
         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", Persona.PROMPT))))
         .put("contents", contents)
-    val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent")
-        .openConnection() as HttpURLConnection
-    try {
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("x-goog-api-key", key)
-        conn.connectTimeout = 20000
-        conn.readTimeout = 60000
-        conn.doOutput = true
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val raw = stream?.bufferedReader()?.use { it.readText() } ?: ""
-        if (code !in 200..299) {
-            throw Exception(
-                when (code) {
-                    400, 401, 403 -> "Key galat ya band lagti hai. Upar Key badlo dabao aur sahi key daalo. (code $code)"
-                    404 -> "Model nahi mila (code 404). Mujhe bata dein."
-                    429 -> "Free limit khatam. Thori der baad try karein."
-                    else -> "Server error (code $code)"
+    var lastCode = 0
+    for (attempt in 0 until 3) {
+        for ((mi, model) in CHAT_MODELS.withIndex()) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                    .openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("x-goog-api-key", key)
+                conn.connectTimeout = 20000
+                conn.readTimeout = 60000
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val raw = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code in 200..299) {
+                    val parts = JSONObject(raw).getJSONArray("candidates").getJSONObject(0)
+                        .getJSONObject("content").getJSONArray("parts")
+                    val sb = StringBuilder()
+                    for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
+                    val out = sb.toString().trim()
+                    return if (out.isEmpty()) "(Khaali jawab aaya, dobara poochho)" else out
                 }
-            )
+                lastCode = code
+                if (code == 400 || code == 401 || code == 403) {
+                    throw Exception("Key galat ya band lagti hai. Upar Key badlo dabao aur sahi key daalo. (code $code)")
+                }
+                if (code == 404 && mi == 0) {
+                    throw Exception("Model nahi mila (code 404). Mujhe bata dein.")
+                }
+            } finally {
+                conn?.disconnect()
+            }
         }
-        val parts = JSONObject(raw).getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts")
-        val sb = StringBuilder()
-        for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
-        val out = sb.toString().trim()
-        return if (out.isEmpty()) "(Khaali jawab aaya, dobara poochho)" else out
-    } finally {
-        conn.disconnect()
+        if (attempt < 2) Thread.sleep(1500L * (attempt + 1))
     }
+    throw Exception(
+        when (lastCode) {
+            429 -> "Free limit khatam. Thori der baad try karein."
+            500, 503 -> "Gemini abhi bahut masroof hai. Thori der baad dobara try karein. (code $lastCode)"
+            else -> "Server error (code $lastCode)"
+        }
+    )
 }
 
 @Composable
