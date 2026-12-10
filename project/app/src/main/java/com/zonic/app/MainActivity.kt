@@ -81,7 +81,7 @@ fun ZonicApp() {
             Box(Modifier.weight(1f)) {
                 val p = page
                 if (p != null) {
-                    Soon(p + " screen: jald aa raha hai")
+                    if (p == "Settings") SettingsScreen() else Soon(p + " screen: jald aa raha hai")
                 } else {
                     when (tab) {
                         0 -> HomeScreen()
