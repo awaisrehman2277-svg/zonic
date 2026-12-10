@@ -1,9 +1,6 @@
 package com.zonic.app
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,10 +32,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -48,50 +43,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.io.File
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-object BgStore {
-    private fun file(c: Context) = File(c.filesDir, "home_bg.jpg")
-
-    fun save(c: Context, uri: Uri): Boolean {
-        try {
-            val bounds = BitmapFactory.Options()
-            bounds.inJustDecodeBounds = true
-            c.contentResolver.openInputStream(uri).use { s ->
-                if (s != null) BitmapFactory.decodeStream(s, null, bounds)
-            }
-            var sample = 1
-            while (bounds.outWidth / sample > 1800 || bounds.outHeight / sample > 1800) sample *= 2
-            val opts = BitmapFactory.Options()
-            opts.inSampleSize = sample
-            val bmp = c.contentResolver.openInputStream(uri).use { s ->
-                if (s != null) BitmapFactory.decodeStream(s, null, opts) else null
-            }
-            if (bmp == null) return false
-            file(c).outputStream().use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, out) }
-            return true
-        } catch (t: Throwable) {
-            return false
-        }
-    }
-
-    fun load(c: Context): ImageBitmap? {
-        val f = file(c)
-        if (!f.exists()) return null
-        return try {
-            BitmapFactory.decodeFile(f.path)?.asImageBitmap()
-        } catch (t: Throwable) {
-            null
-        }
-    }
-}
-
-private val FX_NAMES = listOf("Band", "Sitare", "Dil", "Roshni", "Phool", "Aurora")
+val FX_NAMES = listOf(
+    "Band", "Sitare", "Dil", "Roshni", "Phool", "Aurora",
+    "Baarish", "Barf", "Jugnu", "Toota tara", "Gubaray"
+)
 
 private fun frac(i: Int, m: Int, k: Int): Float = ((i * m) % k) / k.toFloat()
 
@@ -104,7 +65,7 @@ private fun DrawScope.heart(cx: Float, cy: Float, s: Float, color: Color) {
     drawPath(p, color)
 }
 
-private fun DrawScope.drawFx(fx: Int, t: Float) {
+fun DrawScope.drawFx(fx: Int, t: Float) {
     val w = size.width
     val h = size.height
     val d = density
@@ -185,6 +146,76 @@ private fun DrawScope.drawFx(fx: Int, t: Float) {
                 )
             }
         }
+        6 -> {
+            for (i in 0 until 70) {
+                val sp = 0.35f + (i % 5) * 0.08f
+                val ph = (t * sp + i * 0.137f) % 1f
+                val x = w * frac(i, 53, 100)
+                val y = -20f * d + (h + 40f * d) * ph
+                drawLine(
+                    Color(0xFFD8E6FF).copy(alpha = 0.5f),
+                    Offset(x, y),
+                    Offset(x - 5f * d, y + 20f * d),
+                    strokeWidth = 1.8f
+                )
+            }
+        }
+        7 -> {
+            for (i in 0 until 60) {
+                val ph = (t * (0.05f + (i % 4) * 0.02f) + i * 0.0173f) % 1f
+                val x = w * frac(i, 41, 100) + sin(t * 0.8f + i) * w * 0.03f
+                val y = h * ph
+                drawCircle(Color.White.copy(alpha = 0.85f), radius = (1.5f + (i % 3)) * d, center = Offset(x, y))
+            }
+        }
+        8 -> {
+            for (i in 0 until 22) {
+                val x = w * (0.1f + 0.8f * frac(i, 67, 100)) + sin(t * 0.5f + i * 1.3f) * w * 0.08f
+                val y = h * (0.15f + 0.7f * frac(i, 29, 100)) + cos(t * 0.4f + i * 0.9f) * h * 0.05f
+                val a = 0.3f + 0.7f * abs(sin(t * 1.2f + i))
+                drawCircle(Color(0xFFFFF176).copy(alpha = 0.18f * a), radius = 12f * d, center = Offset(x, y))
+                drawCircle(Color(0xFFFFF59D).copy(alpha = a), radius = 2.5f * d, center = Offset(x, y))
+            }
+        }
+        9 -> {
+            for (k in 0 until 3) {
+                val period = 5f + k * 2f
+                val ph = ((t + k * 1.7f) / period) % 1f
+                if (ph < 0.25f) {
+                    val u = ph / 0.25f
+                    val hx = w * (0.1f + 0.25f * k) + u * w * 0.5f
+                    val hy = h * (0.05f + 0.08f * k) + u * h * 0.28f
+                    val al = sin(u * pi)
+                    drawLine(
+                        Color.White.copy(alpha = al * 0.8f),
+                        Offset(hx - w * 0.12f, hy - h * 0.034f),
+                        Offset(hx, hy),
+                        strokeWidth = 3f
+                    )
+                    drawCircle(Color.White.copy(alpha = al), radius = 3.5f * d, center = Offset(hx, hy))
+                }
+            }
+        }
+        10 -> {
+            for (i in 0 until 14) {
+                val ph = (t / (10f + (i % 4) * 2f) + i * 0.19f) % 1f
+                val x = w * frac(i, 59, 100) + sin(t * 0.7f + i) * w * 0.03f
+                val y = h * (1.1f - 1.2f * ph)
+                val r = (8f + (i % 4) * 6f) * d
+                val al = sin(ph * pi).coerceIn(0f, 1f)
+                drawCircle(
+                    Color.White.copy(alpha = 0.35f * al),
+                    radius = r,
+                    center = Offset(x, y),
+                    style = Stroke(width = 2f)
+                )
+                drawCircle(
+                    Color.White.copy(alpha = 0.5f * al),
+                    radius = r * 0.15f,
+                    center = Offset(x - r * 0.4f, y - r * 0.4f)
+                )
+            }
+        }
     }
 }
 
@@ -193,9 +224,8 @@ fun HomeScreen() {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("zonic", Context.MODE_PRIVATE) }
     var bg by remember { mutableStateOf(BgStore.load(ctx)) }
-    var fx by remember { mutableStateOf(prefs.getInt("fx", 1)) }
-    var zoom by remember { mutableStateOf(prefs.getBoolean("zoom", true)) }
-    var panel by remember { mutableStateOf(false) }
+    val fx = remember { prefs.getInt("fx", 1) }
+    val zoom = remember { prefs.getBoolean("zoom", true) }
     var time by remember { mutableStateOf(0f) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && BgStore.save(ctx, uri)) {
@@ -312,55 +342,6 @@ fun HomeScreen() {
                         color = tc,
                         fontSize = 16.sp,
                         modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 12.dp)
-                    )
-                    if (panel) {
-                        Column(
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(bottom = 52.dp)
-                                .width(170.dp)
-                                .background(Color(0xDD0B0720), RoundedCornerShape(22.dp))
-                                .padding(8.dp)
-                        ) {
-                            FX_NAMES.forEachIndexed { i, n ->
-                                Text(
-                                    (if (fx == i) "✓  " else "    ") + n,
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            fx = i
-                                            prefs.edit().putInt("fx", i).apply()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                                )
-                            }
-                            Text(
-                                (if (zoom) "✓  " else "    ") + "Halki zoom",
-                                color = Color(0xFFFFE9A8),
-                                fontSize = 15.sp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        zoom = !zoom
-                                        prefs.edit().putBoolean("zoom", zoom).apply()
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        "✨ Effect",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(bottom = 6.dp)
-                            .background(Color(0x99000000), RoundedCornerShape(20.dp))
-                            .clickable { panel = !panel }
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
                     )
                 }
             }
