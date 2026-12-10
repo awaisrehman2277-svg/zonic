@@ -60,9 +60,6 @@ object Store {
 }
 
 private const val MODEL = "gemini-flash-latest"
-private const val SYSTEM =
-    "Tum ZONIC ho, ek personal AI assistant. User jis zubaan mein baat kare (Roman Urdu, Hindi ya English) " +
-        "usi mein saada aur seedha jawab do. Trading ke sawalon mein sirf analysis do, orders ya paise ki guarantee nahi."
 
 fun askGemini(key: String, history: List<Msg>): String {
     val contents = JSONArray()
@@ -74,7 +71,7 @@ fun askGemini(key: String, history: List<Msg>): String {
         )
     }
     val body = JSONObject()
-        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
+        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", Persona.PROMPT))))
         .put("contents", contents)
     val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent")
         .openConnection() as HttpURLConnection
