@@ -386,10 +386,12 @@ fun VoiceScreen() {
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 if (error == SpeechRecognizer.ERROR_CLIENT) return
-                if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || error == SpeechRecognizer.ERROR_SERVER) {
+                val netLike = error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_SERVER || error == 12 || error == 13
+                if (netLike) {
                     netFails[0]++
                     if (netFails[0] <= 3 && auto) {
-                        if (netFails[0] == 3) {
+                        if (error == 12 || error == 13 || netFails[0] == 3) {
                             lang[0] = "en-IN"
                             info = "Hindi service nahi mili, English (India) par try kar rahi hoon"
                         }
@@ -436,7 +438,6 @@ fun VoiceScreen() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang[0])
-        i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         i.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 1100L)
         i.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 800L)
         state = 1
