@@ -38,13 +38,47 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
-private const val RULE = "\n\n[Awaaz mode: sirf teen hisson mein jawab do, beech mein ||| likho. (1) user ne jo kaha wo Roman Urdu mein. (2) tumhara jawab sirf 1 se 2 chhote jumle, Roman Urdu mein, meethe aur pyaare andaaz mein. (3) wahi jawab Devanagari mein. Kuch aur mat likho.]"
+private const val RULE = "\n\n[Awaaz mode: sirf teen hisson mein jawab do, beech mein ||| likho. (1) tumhara jawab sirf 1 se 2 bahut chhote jumle, Roman Urdu mein, meethe aur pyaare andaaz mein. (2) wahi jawab Devanagari mein. (3) user ne jo kaha wo Roman Urdu mein. Kuch aur mat likho.]"
 private val GEM_VOICES = listOf("Aoede", "Kore", "Leda", "Zephyr")
 
 class Pcm(val data: ByteArray, val rate: Int)
 
 private var ttsModel: String? = null
 var ttsError: String = ""
+
+fun askFast(key: String, history: List<Msg>): String {
+    var conn: HttpURLConnection? = null
+    try {
+        val contents = JSONArray()
+        for (m in history) {
+            contents.put(JSONObject().put("role", if (m.mine) "user" else "model").put("parts", JSONArray().put(JSONObject().put("text", m.text))))
+        }
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", Persona.PROMPT))))
+            .put("contents", contents)
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 220).put("temperature", 0.8))
+        conn = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("x-goog-api-key", key)
+        conn.connectTimeout = 10000
+        conn.readTimeout = 20000
+        conn.doOutput = true
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val code = conn.responseCode
+        if (code !in 200..299) return askGemini(key, history)
+        val raw = conn.inputStream.bufferedReader().use { it.readText() }
+        val parts = JSONObject(raw).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
+        val out = sb.toString().trim()
+        return if (out.isEmpty()) askGemini(key, history) else out
+    } catch (e: Exception) {
+        return askGemini(key, history)
+    } finally {
+        conn?.disconnect()
+    }
+}
 
 fun geminiSpeak(key: String, voice: String, text: String): Pcm? {
     val models = ttsModel?.let { listOf(it) }
@@ -96,6 +130,12 @@ fun geminiSpeak(key: String, voice: String, text: String): Pcm? {
     return null
 }
 
+private fun chunksOf(t: String): List<String> {
+    val parts = t.split(Regex("(?<=[।.?!])\\s*")).map { it.trim() }.filter { it.length > 1 }
+    if (parts.size <= 1) return listOf(t)
+    return listOf(parts[0], parts.drop(1).joinToString(" "))
+}
+
 @Composable
 fun VoiceScreen() {
     val ctx = LocalContext.current
@@ -114,13 +154,26 @@ fun VoiceScreen() {
     val sr = remember { arrayOfNulls<SpeechRecognizer>(1) }
     val track = remember { arrayOfNulls<AudioTrack>(1) }
     val again = remember { arrayOfNulls<() -> Unit>(1) }
+    val pumpRef = remember { arrayOfNulls<() -> Unit>(1) }
     val empties = remember { intArrayOf(0) }
     val gen = remember { intArrayOf(0) }
     val lastSaid = remember { arrayOf("") }
+    val bufs = remember { arrayOfNulls<Pcm>(2) }
+    val rdy = remember { BooleanArray(2) }
+    val texts = remember { arrayOf("", "") }
+    val total = remember { intArrayOf(0) }
+    val next = remember { intArrayOf(0) }
+    val busy = remember { BooleanArray(1) }
 
     fun done() {
         state = 0
-        if (auto) main.postDelayed({ again[0]?.invoke() }, 900)
+        if (auto) main.postDelayed({ again[0]?.invoke() }, 700)
+    }
+
+    fun chunkEnd() {
+        busy[0] = false
+        next[0]++
+        if (next[0] >= total[0]) done() else pumpRef[0]?.invoke()
     }
 
     fun stopAll() {
@@ -137,6 +190,8 @@ fun VoiceScreen() {
             sr[0]?.cancel()
         } catch (e: Exception) {
         }
+        busy[0] = false
+        total[0] = 0
     }
 
     DisposableEffect(Unit) {
@@ -152,12 +207,12 @@ fun VoiceScreen() {
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) {
-                main.post { done() }
+                main.post { chunkEnd() }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                main.post { done() }
+                main.post { chunkEnd() }
             }
         })
         tts[0] = t
@@ -169,20 +224,19 @@ fun VoiceScreen() {
         }
     }
 
-    fun phoneSpeak(roman: String, deva: String) {
+    fun phoneSpeak(text: String) {
         val t = tts[0]
         if (t == null) {
-            done()
+            chunkEnd()
             return
         }
         val hi = Locale("hi", "IN")
-        val hindi = t.isLanguageAvailable(hi) >= TextToSpeech.LANG_AVAILABLE
-        if (hindi) t.setLanguage(hi) else t.setLanguage(Locale("en", "IN"))
+        if (t.isLanguageAvailable(hi) >= TextToSpeech.LANG_AVAILABLE) t.setLanguage(hi) else t.setLanguage(Locale("en", "IN"))
         state = 3
-        t.speak(if (hindi && deva.isNotBlank()) deva else roman, TextToSpeech.QUEUE_FLUSH, null, "zonic")
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "zonic")
     }
 
-    fun play(a: Pcm, roman: String, deva: String) {
+    fun play(a: Pcm, text: String) {
         try {
             val tr = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -202,33 +256,53 @@ fun VoiceScreen() {
                 } catch (e: Exception) {
                 }
                 track[0] = null
-                done()
-            }, ms + 400)
+                chunkEnd()
+            }, ms + 150)
         } catch (e: Exception) {
-            phoneSpeak(roman, deva)
+            phoneSpeak(text)
         }
     }
 
+    fun pump() {
+        if (busy[0]) return
+        val i = next[0]
+        if (i >= total[0] || !rdy[i]) return
+        busy[0] = true
+        val a = bufs[i]
+        if (a != null) play(a, texts[i]) else phoneSpeak(texts[i])
+    }
+    pumpRef[0] = { pump() }
+
     fun speak(roman: String, deva: String) {
+        val full = if (deva.isNotBlank()) deva else roman
+        lastSaid[0] = full + " " + roman
+        val parts = chunksOf(full)
+        total[0] = parts.size
+        next[0] = 0
+        busy[0] = false
+        for (i in 0 until 2) {
+            rdy[i] = false
+            bufs[i] = null
+            texts[i] = if (i < parts.size) parts[i] else ""
+        }
         state = 2
-        lastSaid[0] = (if (deva.isNotBlank()) deva else roman) + " " + roman
         val k = key
         val v = gv
         val g = gen[0]
-        Thread {
-            val a = geminiSpeak(k, v, if (deva.isNotBlank()) deva else roman)
-            main.post {
-                if (g == gen[0]) {
-                    if (a != null) {
-                        info = ""
-                        play(a, roman, deva)
-                    } else {
-                        info = "Gemini awaaz nahi chali (" + ttsError + "). Phone ki awaaz use ho rahi hai"
-                        phoneSpeak(roman, deva)
+        for (i in parts.indices) {
+            val p = parts[i]
+            Thread {
+                val a = geminiSpeak(k, v, p)
+                main.post {
+                    if (g == gen[0]) {
+                        if (a == null) info = "Gemini awaaz nahi chali (" + ttsError + "). Phone ki awaaz use ho rahi hai"
+                        bufs[i] = a
+                        rdy[i] = true
+                        pump()
                     }
                 }
-            }
-        }.start()
+            }.start()
+        }
     }
 
     fun ask(text: String) {
@@ -237,7 +311,7 @@ fun VoiceScreen() {
         info = ""
         state = 2
         history.add(Msg(true, text))
-        val hist = history.takeLast(10).toMutableList()
+        val hist = history.takeLast(8).toMutableList()
         val last = hist.removeAt(hist.size - 1)
         hist.add(Msg(true, last.text + RULE))
         val sendList = hist.dropWhile { !it.mine }
@@ -247,7 +321,7 @@ fun VoiceScreen() {
             var out: String
             var err = false
             try {
-                out = askGemini(k, sendList)
+                out = askFast(k, sendList)
             } catch (e: Exception) {
                 err = true
                 out = if (e is java.io.IOException) "Internet ka masla hai. Dobara try karein." else (e.message ?: "Kuch gadbad hui")
@@ -260,11 +334,12 @@ fun VoiceScreen() {
                         state = 0
                     } else {
                         val p = out.split("|||")
-                        if (p.size >= 3) {
-                            heard = p[0].trim()
-                            history.add(Msg(false, p[1].trim()))
-                            reply = p[1].trim()
-                            speak(p[1].trim(), p[2].trim())
+                        if (p.size >= 2) {
+                            val roman = p[0].trim()
+                            if (p.size >= 3) heard = p[2].trim()
+                            history.add(Msg(false, roman))
+                            reply = roman
+                            speak(roman, p[1].trim())
                         } else {
                             val r = out.replace("|||", " ").trim()
                             history.add(Msg(false, r))
@@ -343,8 +418,8 @@ fun VoiceScreen() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-        i.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 1800L)
-        i.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 1500L)
+        i.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 1200L)
+        i.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 1000L)
         info = ""
         state = 1
         r.startListening(i)
