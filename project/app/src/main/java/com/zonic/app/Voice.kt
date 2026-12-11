@@ -174,6 +174,8 @@ fun VoiceScreen() {
     val track = remember { arrayOfNulls<AudioTrack>(1) }
     val again = remember { arrayOfNulls<() -> Unit>(1) }
     val empties = remember { intArrayOf(0) }
+    val netFails = remember { intArrayOf(0) }
+    val lang = remember { arrayOf("hi-IN") }
     val gen = remember { intArrayOf(0) }
     val lastSaid = remember { arrayOf("") }
 
@@ -384,6 +386,23 @@ fun VoiceScreen() {
             override fun onEndOfSpeech() {}
             override fun onError(error: Int) {
                 if (error == SpeechRecognizer.ERROR_CLIENT) return
+                if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || error == SpeechRecognizer.ERROR_SERVER) {
+                    netFails[0]++
+                    if (netFails[0] <= 3 && auto) {
+                        if (netFails[0] == 3) {
+                            lang[0] = "en-IN"
+                            info = "Hindi service nahi mili, English (India) par try kar rahi hoon"
+                        }
+                        main.postDelayed({ again[0]?.invoke() }, 700)
+                    } else {
+                        state = 0
+                        auto = false
+                        netFails[0] = 0
+                        lang[0] = "hi-IN"
+                        info = "Awaaz ka masla (code $error). Internet ya Google Speech service check karein"
+                    }
+                    return
+                }
                 if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                     empties[0]++
                     if (auto && empties[0] < 4) {
@@ -406,6 +425,7 @@ fun VoiceScreen() {
                     onError(SpeechRecognizer.ERROR_NO_MATCH)
                 } else {
                     empties[0] = 0
+                    netFails[0] = 0
                     ask(t)
                 }
             }
@@ -415,10 +435,10 @@ fun VoiceScreen() {
         })
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang[0])
+        i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         i.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 1100L)
         i.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 800L)
-        info = ""
         state = 1
         r.startListening(i)
     }
@@ -440,6 +460,9 @@ fun VoiceScreen() {
         }
         auto = true
         empties[0] = 0
+        netFails[0] = 0
+        lang[0] = "hi-IN"
+        info = ""
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListening()
         else perm.launch(Manifest.permission.RECORD_AUDIO)
     }
