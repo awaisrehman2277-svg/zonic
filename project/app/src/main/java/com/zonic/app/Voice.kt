@@ -46,6 +46,16 @@ class Pcm(val data: ByteArray, val rate: Int)
 private var ttsModel: String? = null
 var ttsError: String = ""
 
+private fun ttsBody(voice: String, text: String): JSONObject =
+    JSONObject()
+        .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Say in a sweet, soft, warm young woman's voice: " + text)))))
+        .put("generationConfig", JSONObject()
+            .put("responseModalities", JSONArray().put("AUDIO"))
+            .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
+
+private fun ttsModels(): List<String> =
+    ttsModel?.let { listOf(it) } ?: listOf("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-tts")
+
 fun askFast(key: String, history: List<Msg>): String {
     val contents = JSONArray()
     for (m in history) {
@@ -102,16 +112,10 @@ fun askFast(key: String, history: List<Msg>): String {
 }
 
 fun geminiSpeak(key: String, voice: String, text: String): Pcm? {
-    val models = ttsModel?.let { listOf(it) }
-        ?: listOf("gemini-2.5-flash-preview-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-tts")
-    for (m in models) {
+    for (m in ttsModels()) {
         var conn: HttpURLConnection? = null
         try {
-            val body = JSONObject()
-                .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Say in a sweet, soft, warm young woman's voice: " + text)))))
-                .put("generationConfig", JSONObject()
-                    .put("responseModalities", JSONArray().put("AUDIO"))
-                    .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
+            val body = ttsBody(voice, text)
             conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
@@ -151,9 +155,87 @@ fun geminiSpeak(key: String, voice: String, text: String): Pcm? {
     return null
 }
 
-private fun chunksOf(s: String): List<String> {
-    val i = s.indexOfFirst { it == '।' || it == '.' || it == '?' || it == '!' }
-    return if (i >= 8 && i < s.length - 8) listOf(s.substring(0, i + 1).trim(), s.substring(i + 1).trim()) else listOf(s)
+fun streamSpeak(key: String, voice: String, text: String, g: Int, gen: IntArray, holder: Array<AudioTrack?>, main: Handler, onStart: () -> Unit): Boolean {
+    for (m in ttsModels()) {
+        var conn: HttpURLConnection? = null
+        var tr: AudioTrack? = null
+        var frames = 0L
+        try {
+            val body = ttsBody(voice, text)
+            conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:streamGenerateContent?alt=sse").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("x-goog-api-key", key)
+            conn.connectTimeout = 15000
+            conn.readTimeout = 40000
+            conn.doOutput = true
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                ttsError = "$m: code $code"
+                if (code == 404 || code == 400) continue else return false
+            }
+            val reader = conn.inputStream.bufferedReader()
+            var line = reader.readLine()
+            while (line != null) {
+                if (g != gen[0]) return true
+                if (line.startsWith("data:")) {
+                    val js = line.substring(5).trim()
+                    if (js.isNotEmpty() && js != "[DONE]") {
+                        val parts = JSONObject(js).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                        if (parts != null) {
+                            for (i in 0 until parts.length()) {
+                                val inl = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                                var b = Base64.decode(inl.optString("data"), Base64.DEFAULT)
+                                if (tr == null) {
+                                    var rate = Regex("rate=(\\d+)").find(inl.optString("mimeType"))?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+                                    if (b.size > 44 && b[0] == 'R'.code.toByte() && b[1] == 'I'.code.toByte() && b[2] == 'F'.code.toByte() && b[3] == 'F'.code.toByte()) {
+                                        rate = (b[24].toInt() and 0xFF) or ((b[25].toInt() and 0xFF) shl 8) or ((b[26].toInt() and 0xFF) shl 16) or ((b[27].toInt() and 0xFF) shl 24)
+                                        b = b.copyOfRange(44, b.size)
+                                    }
+                                    val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                                    val t = AudioTrack.Builder()
+                                        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                                        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                                        .setBufferSizeInBytes(maxOf(minBuf * 4, 16384))
+                                        .setTransferMode(AudioTrack.MODE_STREAM)
+                                        .build()
+                                    tr = t
+                                    holder[0] = t
+                                    t.play()
+                                    ttsModel = m
+                                    main.post { onStart() }
+                                }
+                                tr!!.write(b, 0, b.size)
+                                frames += b.size / 2
+                            }
+                        }
+                    }
+                }
+                line = reader.readLine()
+            }
+            if (tr == null) {
+                ttsError = "$m: audio nahi mila"
+                continue
+            }
+            val limit = System.currentTimeMillis() + 60000
+            while (g == gen[0] && tr!!.playbackHeadPosition.toLong() < frames && System.currentTimeMillis() < limit) Thread.sleep(60)
+            return true
+        } catch (e: Exception) {
+            ttsError = e.message ?: "error"
+            return tr != null
+        } finally {
+            try {
+                tr?.pause()
+                tr?.flush()
+                tr?.release()
+            } catch (e: Exception) {
+            }
+            if (tr != null) holder[0] = null
+            conn?.disconnect()
+        }
+    }
+    return false
 }
 
 @Composable
@@ -188,7 +270,8 @@ fun VoiceScreen() {
         gen[0]++
         main.removeCallbacksAndMessages(null)
         try {
-            track[0]?.stop()
+            track[0]?.pause()
+            track[0]?.flush()
             track[0]?.release()
         } catch (e: Exception) {
         }
@@ -272,45 +355,37 @@ fun VoiceScreen() {
 
     fun speak(roman: String, deva: String) {
         state = 2
-        val src = if (deva.isNotBlank()) deva else roman
+        val src = (if (deva.isNotBlank()) deva else roman).take(300)
         lastSaid[0] = src + " " + roman
         val k = key
         val v = gv
         val g = gen[0]
-        val chunks = chunksOf(src)
-        val res = arrayOfNulls<Pcm>(chunks.size)
-        val failed = BooleanArray(chunks.size)
-        chunks.forEachIndexed { i, c ->
-            Thread {
-                val a = geminiSpeak(k, v, c)
-                main.post {
-                    if (g == gen[0]) {
-                        if (a != null) res[i] = a else failed[i] = true
+        val t0 = System.currentTimeMillis()
+        Thread {
+            var ok = streamSpeak(k, v, src, g, gen, track, main) {
+                if (g == gen[0]) {
+                    state = 3
+                    info = "Awaaz " + ((System.currentTimeMillis() - t0) / 100) / 10.0 + "s mein shuru (" + (ttsModel ?: "") + ")"
+                }
+            }
+            var fb: Pcm? = null
+            if (!ok && g == gen[0]) {
+                fb = geminiSpeak(k, v, src)
+            }
+            main.post {
+                if (g == gen[0]) {
+                    if (ok) {
+                        done()
+                    } else if (fb != null) {
+                        info = "Awaaz " + ((System.currentTimeMillis() - t0) / 100) / 10.0 + "s mein aayi (purana tareeqa)"
+                        play(fb) { done() }
+                    } else {
+                        info = "Gemini awaaz nahi chali (" + ttsError + "). Phone ki awaaz use ho rahi hai"
+                        phoneSpeak(roman, deva)
                     }
                 }
-            }.start()
-        }
-        fun next(i: Int) {
-            if (g != gen[0]) return
-            if (i >= chunks.size) {
-                done()
-                return
             }
-            val a = res[i]
-            if (a != null) {
-                play(a) { next(i + 1) }
-            } else if (failed[i]) {
-                if (i == 0) {
-                    info = "Gemini awaaz nahi chali (" + ttsError + "). Phone ki awaaz use ho rahi hai"
-                    phoneSpeak(roman, deva)
-                } else {
-                    next(i + 1)
-                }
-            } else {
-                main.postDelayed({ next(i) }, 120)
-            }
-        }
-        next(0)
+        }.start()
     }
 
     fun ask(text: String) {
