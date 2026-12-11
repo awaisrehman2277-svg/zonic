@@ -116,10 +116,11 @@ fun VoiceScreen() {
     val again = remember { arrayOfNulls<() -> Unit>(1) }
     val empties = remember { intArrayOf(0) }
     val gen = remember { intArrayOf(0) }
+    val lastSaid = remember { arrayOf("") }
 
     fun done() {
         state = 0
-        if (auto) main.postDelayed({ again[0]?.invoke() }, 600)
+        if (auto) main.postDelayed({ again[0]?.invoke() }, 900)
     }
 
     fun stopAll() {
@@ -202,7 +203,7 @@ fun VoiceScreen() {
                 }
                 track[0] = null
                 done()
-            }, ms + 300)
+            }, ms + 400)
         } catch (e: Exception) {
             phoneSpeak(roman, deva)
         }
@@ -210,6 +211,7 @@ fun VoiceScreen() {
 
     fun speak(roman: String, deva: String) {
         state = 2
+        lastSaid[0] = (if (deva.isNotBlank()) deva else roman) + " " + roman
         val k = key
         val v = gv
         val g = gen[0]
@@ -275,6 +277,14 @@ fun VoiceScreen() {
         }.start()
     }
 
+    fun isEcho(t: String): Boolean {
+        val splitter = Regex("[^\\p{L}\\p{M}\\p{N}]+")
+        val a = t.lowercase().split(splitter).filter { it.length > 1 }
+        val b = lastSaid[0].lowercase().split(splitter).filter { it.length > 1 }.toSet()
+        if (a.size < 2 || b.isEmpty()) return false
+        return a.count { it in b }.toFloat() / a.size >= 0.6f
+    }
+
     fun startListening() {
         if (key.isBlank()) {
             info = "Pehle Chat mein Gemini key daalo"
@@ -319,7 +329,7 @@ fun VoiceScreen() {
 
             override fun onResults(results: Bundle?) {
                 val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (t.isNullOrBlank()) {
+                if (t.isNullOrBlank() || isEcho(t)) {
                     onError(SpeechRecognizer.ERROR_NO_MATCH)
                 } else {
                     empties[0] = 0
