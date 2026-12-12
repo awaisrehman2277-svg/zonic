@@ -208,6 +208,7 @@ fun KeyScreen(onSave: (String) -> Unit) {
 @Composable
 fun ChatScreen() {
     val ctx = LocalContext.current
+    Persona.init(ctx)
     var key by remember { mutableStateOf(Store.getKey(ctx)) }
     if (key.isBlank()) {
         KeyScreen { newKey ->
@@ -230,20 +231,31 @@ fun ChatScreen() {
         if (v.isEmpty() || waiting) return
         msgs.add(Msg(true, v))
         text = ""
+        val sw = Persona.detectSwitch(v)
+        if (sw != null) {
+            Persona.setCurrent(ctx, sw)
+            msgs.add(Msg(false, sw.enter))
+            return
+        }
         waiting = true
         val hist = msgs.filter { !it.err }.takeLast(20).dropWhile { !it.mine }.toList()
         val main = Handler(Looper.getMainLooper())
         val k = key
         Thread {
+            var saved: List<String> = emptyList()
             val r = try {
-                Msg(false, askGemini(k, hist))
+                val ex = Persona.extract(askGemini(k, hist))
+                saved = ex.second
+                Msg(false, ex.first.ifBlank { "…" })
             } catch (e: Exception) {
                 val m = if (e is java.io.IOException) "Internet ya network ka masla. Dobara try karein."
                 else (e.message ?: "Kuch gadbad hui")
                 Msg(false, m, true)
             }
             main.post {
-                msgs.add(r)
+                val ok = saved.filter { MemoryStore.add(it) }
+                val note = if (ok.isNotEmpty()) "\n\n🧠 Yaad rakh liya: " + ok.joinToString(", ") else ""
+                msgs.add(Msg(false, r.text + note, r.err))
                 waiting = false
             }
         }.start()
@@ -253,7 +265,7 @@ fun ChatScreen() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Chat", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
-                Text("ZONIC", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Sub)
+                Text(Persona.current.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Sub)
             }
             Text(
                 "Key badlo",
@@ -271,7 +283,7 @@ fun ChatScreen() {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (msgs.isEmpty()) {
                 Text(
-                    "ZONIC se kuch bhi poochho —\ntext likho, ya image / PDF / .md file bhejo.",
+                    Persona.current.name + " se kuch bhi poochho —\n\"Venom ko bulao\" ya \"Maya ko bulao\" bhi bol sakte ho.",
                     color = Sub,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center)
@@ -297,7 +309,7 @@ fun ChatScreen() {
             }
         }
         if (waiting) {
-            Text("ZONIC soch rahi hai…", color = Sub, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+            Text(Persona.current.name + " soch rahi hai…", color = Sub, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
         }
         Row(
             Modifier
@@ -315,7 +327,7 @@ fun ChatScreen() {
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     Box {
-                        if (text.isEmpty()) Text("ZONIC se kuch bhi poochho…", color = Sub, fontSize = 15.sp)
+                        if (text.isEmpty()) Text("Kuch bhi poochho…", color = Sub, fontSize = 15.sp)
                         inner()
                     }
                 }
