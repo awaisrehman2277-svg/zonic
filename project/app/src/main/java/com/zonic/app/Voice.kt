@@ -45,17 +45,16 @@ object VoiceBus {
     var toggle by mutableStateOf(0)
 }
 
-private const val RULE = "\n\n[Awaaz mode: jawab sirf is format mein do: pehle 1 se 2 chhote jumle Roman Urdu mein (meethe, pyaare andaaz mein), phir nayi line par ||| likho, phir wahi jawab Devanagari lipi mein. Kuch aur mat likho.]"
-private val GEM_VOICES = listOf("Aoede", "Kore", "Leda", "Zephyr")
+private const val RULE = "\n\n[Awaaz mode: jawab sirf is format mein do: pehle 1 se 2 chhote jumle Roman Urdu mein (apne kirdaar ke andaaz mein), phir nayi line par ||| likho, phir wahi jawab Devanagari lipi mein. Agar yaad rakhne layak baat ho to sab se aakhri line par [[YAAD: ...]] likho. Kuch aur mat likho.]"
 
 class Pcm(val data: ByteArray, val rate: Int)
 
 private var ttsModel: String? = null
 var ttsError: String = ""
 
-private fun ttsBody(voice: String, text: String): JSONObject =
+private fun ttsBody(voice: String, style: String, text: String): JSONObject =
     JSONObject()
-        .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Say in a sweet, soft, warm young woman's voice: " + text)))))
+        .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", style + ": " + text)))))
         .put("generationConfig", JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
             .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
@@ -118,11 +117,11 @@ fun askFast(key: String, history: List<Msg>): String {
     )
 }
 
-fun geminiSpeak(key: String, voice: String, text: String): Pcm? {
+fun geminiSpeak(key: String, voice: String, style: String, text: String): Pcm? {
     for (m in ttsModels()) {
         var conn: HttpURLConnection? = null
         try {
-            val body = ttsBody(voice, text)
+            val body = ttsBody(voice, style, text)
             conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent").openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
@@ -162,13 +161,13 @@ fun geminiSpeak(key: String, voice: String, text: String): Pcm? {
     return null
 }
 
-fun streamSpeak(key: String, voice: String, text: String, g: Int, gen: IntArray, holder: Array<AudioTrack?>, main: Handler, onStart: () -> Unit): Boolean {
+fun streamSpeak(key: String, voice: String, style: String, text: String, g: Int, gen: IntArray, holder: Array<AudioTrack?>, main: Handler, onStart: () -> Unit): Boolean {
     for (m in ttsModels()) {
         var conn: HttpURLConnection? = null
         var tr: AudioTrack? = null
         var frames = 0L
         try {
-            val body = ttsBody(voice, text)
+            val body = ttsBody(voice, style, text)
             conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:streamGenerateContent?alt=sse").openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
@@ -279,6 +278,7 @@ fun BottomNav(sel: Int, onSel: (Int) -> Unit) {
 @Composable
 fun VoiceScreen() {
     val ctx = LocalContext.current
+    Persona.init(ctx)
     val prefs = remember { ctx.getSharedPreferences("zonic", Context.MODE_PRIVATE) }
     val key = Store.getKey(ctx)
     val bg = remember { BgStore.load(ctx) }
@@ -286,8 +286,9 @@ fun VoiceScreen() {
     var auto by remember { mutableStateOf(false) }
     var reply by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
+    var memNote by remember { mutableStateOf("") }
     var pvoices by remember { mutableStateOf<List<Voice>>(emptyList()) }
-    var sel by remember { mutableStateOf(prefs.getString("vsel", "g:Aoede") ?: "g:Aoede") }
+    var sel by remember { mutableStateOf(prefs.getString("vsel_" + Persona.current.id, "g:" + Persona.current.voices[0]) ?: ("g:" + Persona.current.voices[0])) }
     val history = remember { mutableStateListOf<Msg>() }
     val main = remember { Handler(Looper.getMainLooper()) }
     val tts = remember { arrayOfNulls<TextToSpeech>(1) }
@@ -327,7 +328,6 @@ fun VoiceScreen() {
             main.post {
                 val tt = tts[0]
                 if (s == TextToSpeech.SUCCESS && tt != null) {
-                    tt.setPitch(1.2f)
                     tt.setSpeechRate(0.95f)
                     val all = try {
                         tt.voices?.toList() ?: emptyList()
@@ -368,6 +368,7 @@ fun VoiceScreen() {
             done()
             return
         }
+        t.setPitch(Persona.current.pitch)
         var hindi: Boolean
         if (v != null) {
             t.setVoice(v)
@@ -419,23 +420,24 @@ fun VoiceScreen() {
         }
         val k = key
         val v = sel.removePrefix("g:")
+        val style = Persona.styleFor(roman)
         val g = gen[0]
         val t0 = System.currentTimeMillis()
         Thread {
-            val ok = streamSpeak(k, v, src, g, gen, track, main) {
+            val ok = streamSpeak(k, v, style, src, g, gen, track, main) {
                 if (g == gen[0]) {
                     state = 3
-                    info = "Awaaz " + ((System.currentTimeMillis() - t0) / 100) / 10.0 + "s mein shuru (" + (ttsModel ?: "") + ")"
+                    info = "Awaaz " + ((System.currentTimeMillis() - t0) / 100) / 10.0 + "s mein shuru"
                 }
             }
             var fb: Pcm? = null
-            if (!ok && g == gen[0]) fb = geminiSpeak(k, v, src)
+            if (!ok && g == gen[0]) fb = geminiSpeak(k, v, style, src)
             main.post {
                 if (g == gen[0]) {
                     if (ok) {
                         done()
                     } else if (fb != null) {
-                        info = "Awaaz " + ((System.currentTimeMillis() - t0) / 100) / 10.0 + "s mein aayi (purana tareeqa)"
+                        info = "Awaaz " + ((System.currentTimeMillis() - t0) / 100) / 10.0 + "s mein aayi"
                         play(fb) { done() }
                     } else {
                         info = "Gemini awaaz nahi chali (" + ttsError + "). Phone ki awaaz use ho rahi hai"
@@ -447,8 +449,20 @@ fun VoiceScreen() {
     }
 
     fun ask(text: String) {
+        val sw = Persona.detectSwitch(text)
+        if (sw != null) {
+            Persona.setCurrent(ctx, sw)
+            sel = prefs.getString("vsel_" + sw.id, "g:" + sw.voices[0]) ?: ("g:" + sw.voices[0])
+            history.clear()
+            info = ""
+            memNote = ""
+            reply = sw.enter
+            speak(sw.enter, sw.enterDeva)
+            return
+        }
         reply = ""
         info = ""
+        memNote = ""
         state = 2
         history.add(Msg(true, text))
         val hist = history.takeLast(8).toMutableList()
@@ -473,7 +487,10 @@ fun VoiceScreen() {
                         auto = false
                         state = 0
                     } else {
-                        val raw = out.replace("|||", "\n").trim()
+                        val ex = Persona.extract(out)
+                        val saved = ex.second.filter { MemoryStore.add(it) }
+                        if (saved.isNotEmpty()) memNote = "🧠 Yaad rakh liya: " + saved.joinToString(", ")
+                        val raw = ex.first.replace("|||", "\n").trim()
                         val idx = raw.indexOfFirst { it in '\u0900'..'\u097F' }
                         val roman = (if (idx >= 0) raw.substring(0, idx) else raw).trim()
                         val deva = (if (idx >= 0) raw.substring(idx) else "").trim()
@@ -608,7 +625,8 @@ fun VoiceScreen() {
     }
     SideEffect { VoiceBus.active = state != 0 || auto }
 
-    val entries = pvoices.map { "p:" + it.name } + GEM_VOICES.map { "g:$it" }
+    val ch = Persona.current
+    val entries = pvoices.map { "p:" + it.name } + ch.voices.map { "g:$it" }
     val label = if (sel.startsWith("p:")) {
         "⚡ Phone " + (pvoices.indexOfFirst { "p:" + it.name == sel } + 1)
     } else {
@@ -623,10 +641,10 @@ fun VoiceScreen() {
         auto = false
         val cur = entries.indexOf(sel)
         sel = entries[(cur + 1) % entries.size]
-        prefs.edit().putString("vsel", sel).apply()
+        prefs.edit().putString("vsel_" + ch.id, sel).apply()
         stopAll()
         state = 0
-        speak("Salaam, main Zonic hoon. Kya yeh awaaz aapko pasand aayi?", "सलाम, मैं ज़ोनिक हूँ। क्या यह आवाज़ आपको पसंद आई?")
+        speak(ch.enter, ch.enterDeva)
     }
 
     val status = when (state) {
@@ -643,7 +661,7 @@ fun VoiceScreen() {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x99000000), 0.35f to Color(0x55000000), 1f to Color(0xEE0B0720))))
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Row(Modifier.fillMaxWidth().padding(end = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Awaaz", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.weight(1f))
+                Text(ch.name, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.weight(1f))
                 Text(
                     label + " ▸",
                     fontSize = 13.sp,
@@ -657,6 +675,9 @@ fun VoiceScreen() {
                 Spacer(Modifier.height(140.dp))
                 if (reply.isNotBlank()) {
                     Text(reply, color = Color.White, fontSize = 17.sp, modifier = Modifier.background(Color(0x990B0720), RoundedCornerShape(22.dp)).padding(14.dp))
+                }
+                if (memNote.isNotBlank()) {
+                    Text(memNote, color = Color(0xFFFFE9A8), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 }
             }
             Text(status, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
