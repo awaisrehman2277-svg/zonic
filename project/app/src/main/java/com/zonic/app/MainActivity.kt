@@ -4,19 +4,41 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 internal val Bg = Color(0xFFD9E2F4)
 internal val Bg2 = Color(0xFFE8EEFB)
@@ -43,46 +65,6 @@ fun Soon(text: String) {
 }
 
 @Composable
-fun ZonicBar(sel: Int, active: Boolean, onSel: (Int) -> Unit) {
-    val items = listOf("🏠" to "Home", "🔍" to "Scan", "🎤" to "", "🧠" to "Yaadein", "💬" to "Chat")
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(12.dp)
-            .shadow(8.dp, RoundedCornerShape(30.dp))
-            .background(Card, RoundedCornerShape(30.dp))
-            .padding(8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        items.forEachIndexed { i, (icon, label) ->
-            if (i == 2) {
-                Box(
-                    Modifier
-                        .size(58.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(if (active) listOf(Color(0xFFFF6F9E), Color(0xFFE0457B)) else listOf(Acc2, Acc)))
-                        .clickable { onSel(2) },
-                    contentAlignment = Alignment.Center
-                ) { Text(if (active) "⏹" else "🎤", fontSize = 24.sp) }
-            } else {
-                Column(
-                    Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (sel == i) Acc else Color.Transparent)
-                        .clickable { onSel(i) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(icon, fontSize = 19.sp)
-                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = if (sel == i) Color.White else Sub)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun ZonicApp() {
     var tab by remember { mutableStateOf(0) }
     var page by remember { mutableStateOf<String?>(null) }
@@ -103,7 +85,7 @@ fun ZonicApp() {
                 } else {
                     when (tab) {
                         0 -> HomeScreen()
-                        2 -> ZonicVoice()
+                        2 -> VoiceScreen()
                         3 -> YaadeinScreen()
                         4 -> ChatScreen()
                         else -> Soon(names[tab] + " screen: jald aa raha hai")
@@ -122,10 +104,14 @@ fun ZonicApp() {
                     Text("☰", fontSize = 20.sp, color = Ink)
                 }
             }
-            ZonicBar(tab, VoiceCtl.active) { i ->
-                tab = i
+            BottomNav(tab) { i ->
                 page = null
-                if (i == 2) VoiceCtl.press()
+                if (i == 2) {
+                    tab = 2
+                    VoiceBus.toggle = VoiceBus.toggle + 1
+                } else {
+                    tab = i
+                }
             }
         }
         DrawerMenu(
