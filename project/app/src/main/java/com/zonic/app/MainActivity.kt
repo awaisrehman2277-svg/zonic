@@ -85,6 +85,7 @@ fun ZonicApp() {
                 } else {
                     when (tab) {
                         0 -> HomeScreen()
+                        1 -> ScanScreen()
                         2 -> VoiceScreen()
                         3 -> YaadeinScreen()
                         4 -> ChatScreen()
