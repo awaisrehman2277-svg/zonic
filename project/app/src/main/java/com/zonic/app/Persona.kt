@@ -1,7 +1,10 @@
 package com.zonic.app
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -21,11 +24,17 @@ object Persona {
         "\n\nSab kirdaron ke qaaide: tum ek AI kirdaar ho, insaan hone ka dawa mat karo. " +
             "Mazaak aur jhoota gussa sirf dosti ka hai: kisi ko zaleel mat karo, gaali mat do, aur kisi ki zaati cheezon ya mazhab par mazaak mat karo. " +
             "User jis zubaan mein baat kare (Roman Urdu, Hindi ya English) usi mein jawab do. Jawab chhote rakho (1 se 3 jumle). " +
-            "Abhi tum sirf chat, awaaz aur tasveer dekhna kar sakti ho; call, SMS ya phone ke baaqi kaam abhi nahi kar sakti, user kahe to seedha bata do. " +
             "Trading mein sirf analysis, koi guarantee ya order nahi. " +
             "Yaad rakhne ka tareeqa: agar user apne baare mein koi pakki baat bataye (naam, umar, shehar, kaam, pasand ya napasand, ghar walon ke naam), " +
             "to jawab ke bilkul aakhir mein nayi line par [[YAAD: chhoti si baat Roman Urdu mein]] likho (ek jawab mein ek hi). " +
-            "Password, card number, ya sehat ki gehri baatein kabhi mat likho. Agar kuch yaad rakhne layak nahi to koi tag mat likho."
+            "Password, card number, ya sehat ki gehri baatein kabhi mat likho. Agar kuch yaad rakhne layak nahi to koi tag mat likho. " +
+            "Phone ke kaam: tum user ke phone par yeh kaam kar sakti ho. Jab user saaf kaam manga, to pehle ek chhota jumla bolo " +
+            "(jaise 'Theek hai boss, Ali ko dial kar rahi hoon') aur phir aakhri lines par har kaam ke liye ek tag likho: " +
+            "[[ACT: call|naam]] (dialer khulta hai), [[ACT: sms|naam|paigham]] (message likha hua khulta hai), " +
+            "[[ACT: alarm|HH:MM|label]] (24 ghante ka waqt), [[ACT: timer|minute]], [[ACT: open|app ka naam]], " +
+            "[[ACT: maps|jagah]], [[ACT: route|jagah]] (raasta), [[ACT: youtube|search]], [[ACT: web|search]]. " +
+            "Naam aur app ka naam English (Roman) akshar mein likho. Sirf tab tag likho jab user ne saaf kaam manga ho. " +
+            "Doosre kaam (WhatsApp bhejna, paise bhejna, files mitana) abhi nahi kar sakti, seedha bata do."
 
     val MAYA = Character(
         "maya", "Maya", listOf("Aoede", "Kore", "Leda", "Zephyr"), 1.2f,
@@ -57,8 +66,10 @@ object Persona {
 
     val ALL = listOf(MAYA, VENOM)
     var current: Character by mutableStateOf(MAYA)
+    val acts = mutableStateListOf<String>()
     private var ready = false
     private val TAG = Regex("\\[\\[\\s*YAAD\\s*:(.*?)\\]\\]", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val ACT = Regex("\\[\\[\\s*ACT\\s*:(.*?)\\]\\]", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
 
     fun init(c: Context) {
         if (ready) return
@@ -112,6 +123,8 @@ object Persona {
 
     fun extract(raw: String): Pair<String, List<String>> {
         val found = TAG.findAll(raw).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() && it.length < 160 }.toList()
-        return Pair(raw.replace(TAG, "").trim(), found)
+        val a = ACT.findAll(raw).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() && it.length < 250 }.toList()
+        if (a.isNotEmpty()) Handler(Looper.getMainLooper()).post { acts.addAll(a) }
+        return Pair(raw.replace(TAG, "").replace(ACT, "").trim(), found)
     }
 }
