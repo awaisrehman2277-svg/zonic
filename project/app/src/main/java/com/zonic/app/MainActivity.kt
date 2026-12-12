@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +71,14 @@ fun ZonicApp() {
     var page by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     val names = listOf("Home", "Scan", "Mic", "Yaadein", "Chat")
+    val runActs = rememberActionRunner()
+    LaunchedEffect(Persona.acts.size) {
+        if (Persona.acts.isNotEmpty()) {
+            val l = Persona.acts.toList()
+            Persona.acts.clear()
+            runActs(l)
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
