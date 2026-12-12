@@ -15,6 +15,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -38,7 +40,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
-private const val RULE = "\n\n[Awaaz mode: sirf do hisson mein jawab do, beech mein ||| likho. (1) tumhara jawab sirf 1 se 2 chhote jumle, Roman Urdu mein, meethe aur pyaare andaaz mein. (2) wahi jawab Devanagari lipi mein. Kuch aur mat likho.]"
+object VoiceBus {
+    var active by mutableStateOf(false)
+    var toggle by mutableStateOf(0)
+}
+
+private const val RULE = "\n\n[Awaaz mode: jawab sirf is format mein do: pehle 1 se 2 chhote jumle Roman Urdu mein (meethe, pyaare andaaz mein), phir nayi line par ||| likho, phir wahi jawab Devanagari lipi mein. Kuch aur mat likho.]"
 private val GEM_VOICES = listOf("Aoede", "Kore", "Leda", "Zephyr")
 
 class Pcm(val data: ByteArray, val rate: Int)
@@ -239,6 +246,37 @@ fun streamSpeak(key: String, voice: String, text: String, g: Int, gen: IntArray,
 }
 
 @Composable
+fun BottomNav(sel: Int, onSel: (Int) -> Unit) {
+    val items = listOf("🏠" to "Home", "🔍" to "Scan", "🎤" to "", "🧠" to "Yaadein", "💬" to "Chat")
+    Row(
+        Modifier.fillMaxWidth().padding(12.dp).shadow(8.dp, RoundedCornerShape(30.dp)).background(Card, RoundedCornerShape(30.dp)).padding(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEachIndexed { i, (icon, label) ->
+            if (i == 2) {
+                val on = VoiceBus.active
+                Box(
+                    Modifier.size(58.dp).clip(CircleShape)
+                        .background(Brush.linearGradient(if (on) listOf(Color(0xFFFF6F9E), Color(0xFFE0457B)) else listOf(Acc2, Acc)))
+                        .clickable { onSel(2) },
+                    contentAlignment = Alignment.Center
+                ) { Text(if (on) "⏹" else "🎤", fontSize = 24.sp) }
+            } else {
+                Column(
+                    Modifier.clip(RoundedCornerShape(18.dp)).background(if (sel == i) Acc else Color.Transparent)
+                        .clickable { onSel(i) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(icon, fontSize = 19.sp)
+                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = if (sel == i) Color.White else Sub)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun VoiceScreen() {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("zonic", Context.MODE_PRIVATE) }
@@ -248,7 +286,8 @@ fun VoiceScreen() {
     var auto by remember { mutableStateOf(false) }
     var reply by remember { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
-    var gv by remember { mutableStateOf(prefs.getString("gv", "Aoede") ?: "Aoede") }
+    var pvoices by remember { mutableStateOf<List<Voice>>(emptyList()) }
+    var sel by remember { mutableStateOf(prefs.getString("vsel", "g:Aoede") ?: "g:Aoede") }
     val history = remember { mutableStateListOf<Msg>() }
     val main = remember { Handler(Looper.getMainLooper()) }
     val tts = remember { arrayOfNulls<TextToSpeech>(1) }
@@ -288,8 +327,17 @@ fun VoiceScreen() {
             main.post {
                 val tt = tts[0]
                 if (s == TextToSpeech.SUCCESS && tt != null) {
-                    tt.setPitch(1.15f)
+                    tt.setPitch(1.2f)
                     tt.setSpeechRate(0.95f)
+                    val all = try {
+                        tt.voices?.toList() ?: emptyList()
+                    } catch (e: Exception) {
+                        emptyList()
+                    }
+                    pvoices = all.filter {
+                        (it.locale.language == "hi" || (it.locale.language == "en" && it.locale.country == "IN")) &&
+                            !it.features.contains("notInstalled")
+                    }.sortedBy { it.name }
                 }
             }
         }
@@ -307,21 +355,28 @@ fun VoiceScreen() {
         tts[0] = t
         onDispose {
             auto = false
+            VoiceBus.active = false
             stopAll()
             t.shutdown()
             sr[0]?.destroy()
         }
     }
 
-    fun phoneSpeak(roman: String, deva: String) {
+    fun phoneSpeak(roman: String, deva: String, v: Voice?) {
         val t = tts[0]
         if (t == null) {
             done()
             return
         }
-        val hi = Locale("hi", "IN")
-        val hindi = t.isLanguageAvailable(hi) >= TextToSpeech.LANG_AVAILABLE
-        if (hindi) t.setLanguage(hi) else t.setLanguage(Locale("en", "IN"))
+        var hindi: Boolean
+        if (v != null) {
+            t.setVoice(v)
+            hindi = v.locale.language == "hi"
+        } else {
+            val hi = Locale("hi", "IN")
+            hindi = t.isLanguageAvailable(hi) >= TextToSpeech.LANG_AVAILABLE
+            if (hindi) t.setLanguage(hi) else t.setLanguage(Locale("en", "IN"))
+        }
         state = 3
         t.speak(if (hindi && deva.isNotBlank()) deva else roman, TextToSpeech.QUEUE_FLUSH, null, "zonic")
     }
@@ -357,21 +412,24 @@ fun VoiceScreen() {
         state = 2
         val src = (if (deva.isNotBlank()) deva else roman).take(300)
         lastSaid[0] = src + " " + roman
+        if (sel.startsWith("p:")) {
+            val pv = pvoices.firstOrNull { "p:" + it.name == sel }
+            phoneSpeak(roman, deva, pv)
+            return
+        }
         val k = key
-        val v = gv
+        val v = sel.removePrefix("g:")
         val g = gen[0]
         val t0 = System.currentTimeMillis()
         Thread {
-            var ok = streamSpeak(k, v, src, g, gen, track, main) {
+            val ok = streamSpeak(k, v, src, g, gen, track, main) {
                 if (g == gen[0]) {
                     state = 3
                     info = "Awaaz " + ((System.currentTimeMillis() - t0) / 100) / 10.0 + "s mein shuru (" + (ttsModel ?: "") + ")"
                 }
             }
             var fb: Pcm? = null
-            if (!ok && g == gen[0]) {
-                fb = geminiSpeak(k, v, src)
-            }
+            if (!ok && g == gen[0]) fb = geminiSpeak(k, v, src)
             main.post {
                 if (g == gen[0]) {
                     if (ok) {
@@ -381,7 +439,7 @@ fun VoiceScreen() {
                         play(fb) { done() }
                     } else {
                         info = "Gemini awaaz nahi chali (" + ttsError + "). Phone ki awaaz use ho rahi hai"
-                        phoneSpeak(roman, deva)
+                        phoneSpeak(roman, deva, null)
                     }
                 }
             }
@@ -415,12 +473,14 @@ fun VoiceScreen() {
                         auto = false
                         state = 0
                     } else {
-                        val p = out.split("|||")
-                        val roman = p[0].trim()
-                        val deva = if (p.size > 1) p[1].trim() else ""
-                        history.add(Msg(false, roman))
-                        reply = roman
-                        speak(roman, deva)
+                        val raw = out.replace("|||", "\n").trim()
+                        val idx = raw.indexOfFirst { it in '\u0900'..'\u097F' }
+                        val roman = (if (idx >= 0) raw.substring(0, idx) else raw).trim()
+                        val deva = (if (idx >= 0) raw.substring(idx) else "").trim()
+                        val shown = if (roman.isBlank()) deva else roman
+                        history.add(Msg(false, shown))
+                        reply = shown
+                        speak(shown, deva)
                     }
                 }
             }
@@ -487,7 +547,7 @@ fun VoiceScreen() {
                     } else {
                         state = 0
                         auto = false
-                        info = "Kuch suna nahi, mic dabao"
+                        info = "Kuch suna nahi, neeche mic dabao"
                     }
                 } else {
                     state = 0
@@ -543,16 +603,29 @@ fun VoiceScreen() {
         else perm.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    LaunchedEffect(VoiceBus.toggle) {
+        if (VoiceBus.toggle > 0) onMic()
+    }
+    SideEffect { VoiceBus.active = state != 0 || auto }
+
+    val entries = pvoices.map { "p:" + it.name } + GEM_VOICES.map { "g:$it" }
+    val label = if (sel.startsWith("p:")) {
+        "⚡ Phone " + (pvoices.indexOfFirst { "p:" + it.name == sel } + 1)
+    } else {
+        "🔊 " + sel.removePrefix("g:")
+    }
+
     fun nextVoice() {
         if (key.isBlank()) {
             info = "Pehle Chat mein Gemini key daalo"
             return
         }
         auto = false
-        val nv = GEM_VOICES[(GEM_VOICES.indexOf(gv) + 1) % GEM_VOICES.size]
-        gv = nv
-        prefs.edit().putString("gv", nv).apply()
+        val cur = entries.indexOf(sel)
+        sel = entries[(cur + 1) % entries.size]
+        prefs.edit().putString("vsel", sel).apply()
         stopAll()
+        state = 0
         speak("Salaam, main Zonic hoon. Kya yeh awaaz aapko pasand aayi?", "सलाम, मैं ज़ोनिक हूँ। क्या यह आवाज़ आपको पसंद आई?")
     }
 
@@ -560,12 +633,7 @@ fun VoiceScreen() {
         1 -> "Sun rahi hoon…"
         2 -> "Soch rahi hoon…"
         3 -> "Bol rahi hoon…"
-        else -> "Mic dabao aur bolo"
-    }
-    val micColors = when (state) {
-        1 -> listOf(Color(0xFFFF6F9E), Color(0xFFE0457B))
-        3 -> listOf(Color(0xFFB69CFF), Color(0xFF8B5CF6))
-        else -> listOf(Acc2, Acc)
+        else -> "Neeche mic dabao aur bolo"
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0720))) {
@@ -577,7 +645,7 @@ fun VoiceScreen() {
             Row(Modifier.fillMaxWidth().padding(end = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Awaaz", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.weight(1f))
                 Text(
-                    "🔊 " + gv + " ▸",
+                    label + " ▸",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -593,21 +661,11 @@ fun VoiceScreen() {
             }
             Text(status, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             if (auto) {
-                Text("Baatcheet chal rahi hai. Rokne ke liye ⏹ dabao", color = Color(0xFFC9BDF5), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+                Text("Baatcheet chal rahi hai. Rokne ke liye neeche ⏹ dabao", color = Color(0xFFC9BDF5), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
             }
             if (info.isNotBlank()) {
-                Text(info, color = Color(0xFFFFB3C4), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                Text(info, color = Color(0xFFFFB3C4), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp))
             }
-            Spacer(Modifier.height(12.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier.size(92.dp).clip(CircleShape).background(Brush.linearGradient(micColors)).clickable { onMic() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(if (state != 0 || auto) "⏹" else "🎤", fontSize = 36.sp)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
