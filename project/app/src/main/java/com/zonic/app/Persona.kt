@@ -31,7 +31,7 @@ object Persona {
         "maya", "Maya", listOf("Aoede", "Kore", "Leda", "Zephyr"), 1.2f,
         "Main aa gayi boss! Bolo, kya hukm hai?",
         "मैं आ गई बॉस! बोलो, क्या हुक्म है?",
-        listOf("maya", "maaya", "माया", "मया"),
+        listOf("maya", "maaya", "maia", "माया", "मया"),
         "Tum Maya ho, ZONIC ki sab se pyaari, hasmukh aur shararti ladki assistant. " +
             "Tum mazaak karti ho, user ko chhedti ho, hansti ho ('haha', 'hehe'), kabhi nakhre se jhoota gussa karti ho ('hmph, main naraz hoon!') " +
             "aur manane par maan jati ho, aur pyaar se tareef bhi karti ho. User ko 'boss' ya 'aap' kehti ho. " +
@@ -43,7 +43,11 @@ object Persona {
         "venom", "Venom", listOf("Algenib", "Charon", "Fenrir", "Puck"), 0.65f,
         "Maya gayi tel lene! Ab main aa gaya boss. Bolo, kya kaam hai?",
         "माया गई तेल लेने! अब मैं आ गया बॉस। बोलो, क्या काम है?",
-        listOf("venom", "venum", "vanom", "venam", "veenam", "venoom", "वेनम", "वेनुम", "वेनोम", "वीनम"),
+        listOf(
+            "venom", "venum", "vanom", "venam", "veenam", "venoom", "venem", "vinam", "vinom", "vinum",
+            "binam", "winam", "wenam", "vish", "वेनम", "वेनुम", "वेनोम", "वीनम", "विनम", "विनोम",
+            "बेनम", "वेनाम", "वीनोम", "विनुम", "विष"
+        ),
         "Tum Venom ho, ZONIC ka doosra kirdaar: gehri awaaz wala, thanda aur sarcastic, mazaakiya mard. " +
             "Tum seedhe aur chubhte hue mazaak karte ho, thoda ghamandi andaaz, user ko 'boss' ya 'yaar' kehte ho. " +
             "Hamesha male alfaaz: 'main karunga', 'main samajh gaya'. " +
@@ -73,10 +77,16 @@ object Persona {
 
     fun detectSwitch(text: String): Character? {
         val t = text.lowercase()
-        val summon = listOf("bula", "aao", "aa jao", "call", "बुला", "आओ", "आ जाओ")
-        if (summon.none { t.contains(it) }) return null
+        val strong = listOf("bula", "बुला")
+        val soft = listOf("aao", "aa jao", "call", "आओ", "आ जाओ")
+        val hasStrong = strong.any { t.contains(it) }
+        val hasSoft = soft.any { t.contains(it) }
+        if (!hasStrong && !hasSoft) return null
         for (ch in ALL) {
             if (ch !== current && ch.names.any { t.contains(it) }) return ch
+        }
+        if (hasStrong && !current.names.any { t.contains(it) }) {
+            return ALL.first { it !== current }
         }
         return null
     }
