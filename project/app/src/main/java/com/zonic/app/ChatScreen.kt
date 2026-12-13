@@ -52,10 +52,39 @@ import java.net.URL
 data class Msg(val mine: Boolean, val text: String, val err: Boolean = false)
 
 object Store {
+    private var cache: String? = null
     private fun p(c: Context) = c.getSharedPreferences("zonic", Context.MODE_PRIVATE)
-    fun getKey(c: Context): String = p(c).getString("gemini_key", "") ?: ""
+
+    fun getKey(c: Context): String {
+        cache?.let { return it }
+        val e = p(c).getString("gemini_key_enc", "") ?: ""
+        var k = ""
+        if (e.isNotEmpty()) {
+            k = Safe.dec(e)
+        } else {
+            val old = p(c).getString("gemini_key", "") ?: ""
+            if (old.isNotEmpty()) {
+                setKey(c, old)
+                k = old
+            }
+        }
+        cache = k
+        return k
+    }
+
     fun setKey(c: Context, k: String) {
-        p(c).edit().putString("gemini_key", k.trim()).apply()
+        val t = k.trim()
+        val ed = p(c).edit()
+        ed.remove("gemini_key_enc").remove("gemini_key")
+        if (t.isNotEmpty()) {
+            try {
+                ed.putString("gemini_key_enc", Safe.enc(t))
+            } catch (e: Exception) {
+                ed.putString("gemini_key", t)
+            }
+        }
+        ed.apply()
+        cache = t
     }
 }
 
@@ -71,7 +100,7 @@ fun askGemini(key: String, history: List<Msg>): String {
         )
     }
     val body = JSONObject()
-        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", Persona.PROMPT))))
+        .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", Persona.PROMPT + Actions.CAPS))))
         .put("contents", contents)
     var lastCode = 0
     for (attempt in 0 until 3) {
@@ -124,7 +153,7 @@ fun askGemini(key: String, history: List<Msg>): String {
 fun KeyScreen(onSave: (String) -> Unit) {
     val ctx = LocalContext.current
     var k by remember { mutableStateOf("") }
-    val ok = k.trim().length >= 20
+    val ok = k.trim().length >= 20 && !k.contains(" ") && !k.contains("\n")
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Gemini key daalo", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
         Spacer(Modifier.height(8.dp))
@@ -196,7 +225,7 @@ fun KeyScreen(onSave: (String) -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            "Key sirf aapke phone mein rehti hai. Isay kisi ko mat bhejein.",
+            "Key phone mein encrypt hokar save hoti hai. Isay kisi ko mat bhejein.",
             color = Sub,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
@@ -209,6 +238,7 @@ fun KeyScreen(onSave: (String) -> Unit) {
 fun ChatScreen() {
     val ctx = LocalContext.current
     Persona.init(ctx)
+    ActionsHost()
     var key by remember { mutableStateOf(Store.getKey(ctx)) }
     if (key.isBlank()) {
         KeyScreen { newKey ->
@@ -241,24 +271,31 @@ fun ChatScreen() {
         val hist = msgs.filter { !it.err }.takeLast(20).dropWhile { !it.mine }.toList()
         val main = Handler(Looper.getMainLooper())
         val k = key
-        Thread {
-            var saved: List<String> = emptyList()
-            val r = try {
-                val ex = Persona.extract(askGemini(k, hist))
-                saved = ex.second
-                Msg(false, ex.first.ifBlank { "…" })
-            } catch (e: Exception) {
-                val m = if (e is java.io.IOException) "Internet ya network ka masla. Dobara try karein."
-                else (e.message ?: "Kuch gadbad hui")
-                Msg(false, m, true)
-            }
-            main.post {
-                val ok = saved.filter { MemoryStore.add(it) }
-                val note = if (ok.isNotEmpty()) "\n\n🧠 Yaad rakh liya: " + ok.joinToString(", ") else ""
-                msgs.add(Msg(false, r.text + note, r.err))
+        Actions.run(ctx, k, v) { handled, r, _ ->
+            if (handled) {
+                msgs.add(Msg(false, r))
                 waiting = false
+            } else {
+                Thread {
+                    var saved: List<String> = emptyList()
+                    val res = try {
+                        val ex = Persona.extract(askGemini(k, hist))
+                        saved = ex.second
+                        Msg(false, ex.first.ifBlank { "…" })
+                    } catch (e: Exception) {
+                        val m = if (e is java.io.IOException) "Internet ya network ka masla. Dobara try karein."
+                        else (e.message ?: "Kuch gadbad hui")
+                        Msg(false, m, true)
+                    }
+                    main.post {
+                        val ok = saved.filter { MemoryStore.add(it) }
+                        val note = if (ok.isNotEmpty()) "\n\n🧠 Yaad rakh liya: " + ok.joinToString(", ") else ""
+                        msgs.add(Msg(false, res.text + note, res.err))
+                        waiting = false
+                    }
+                }.start()
             }
-        }.start()
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -283,7 +320,7 @@ fun ChatScreen() {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (msgs.isEmpty()) {
                 Text(
-                    Persona.current.name + " se kuch bhi poochho —\n\"Venom ko bulao\" ya \"Maya ko bulao\" bhi bol sakte ho.",
+                    Persona.current.name + " se kuch bhi poochho.\n\"Venom ko bulao\", \"Ali ko call karo\", \"6 baje alarm lagao\" bhi bol sakte ho.",
                     color = Sub,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.align(Alignment.Center)
