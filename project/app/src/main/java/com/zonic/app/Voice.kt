@@ -78,7 +78,7 @@ fun askFast(key: String, history: List<Msg>): String {
                 val gc = JSONObject().put("maxOutputTokens", 400)
                 if (think) gc.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 val body = JSONObject()
-                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", Persona.PROMPT))))
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", Persona.PROMPT + Actions.CAPS))))
                     .put("contents", contents)
                     .put("generationConfig", gc)
                 conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
@@ -279,6 +279,7 @@ fun BottomNav(sel: Int, onSel: (Int) -> Unit) {
 fun VoiceScreen() {
     val ctx = LocalContext.current
     Persona.init(ctx)
+    ActionsHost()
     val prefs = remember { ctx.getSharedPreferences("zonic", Context.MODE_PRIVATE) }
     val key = Store.getKey(ctx)
     val bg = remember { BgStore.load(ctx) }
@@ -448,22 +449,7 @@ fun VoiceScreen() {
         }.start()
     }
 
-    fun ask(text: String) {
-        val sw = Persona.detectSwitch(text)
-        if (sw != null) {
-            Persona.setCurrent(ctx, sw)
-            sel = prefs.getString("vsel_" + sw.id, "g:" + sw.voices[0]) ?: ("g:" + sw.voices[0])
-            history.clear()
-            info = ""
-            memNote = ""
-            reply = sw.enter
-            speak(sw.enter, sw.enterDeva)
-            return
-        }
-        reply = ""
-        info = ""
-        memNote = ""
-        state = 2
+    fun chat(text: String) {
         history.add(Msg(true, text))
         val hist = history.takeLast(8).toMutableList()
         val last = hist.removeAt(hist.size - 1)
@@ -502,6 +488,37 @@ fun VoiceScreen() {
                 }
             }
         }.start()
+    }
+
+    fun ask(text: String) {
+        val sw = Persona.detectSwitch(text)
+        if (sw != null) {
+            Persona.setCurrent(ctx, sw)
+            sel = prefs.getString("vsel_" + sw.id, "g:" + sw.voices[0]) ?: ("g:" + sw.voices[0])
+            history.clear()
+            info = ""
+            memNote = ""
+            reply = sw.enter
+            speak(sw.enter, sw.enterDeva)
+            return
+        }
+        reply = ""
+        info = ""
+        memNote = ""
+        state = 2
+        val g = gen[0]
+        Actions.run(ctx, key, text) { handled, r, d ->
+            if (g == gen[0]) {
+                if (handled) {
+                    history.add(Msg(true, text))
+                    history.add(Msg(false, r))
+                    reply = r
+                    speak(r, d)
+                } else {
+                    chat(text)
+                }
+            }
+        }
     }
 
     fun isEcho(t: String): Boolean {
