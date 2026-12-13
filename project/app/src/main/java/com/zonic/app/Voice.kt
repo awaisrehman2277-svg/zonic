@@ -43,6 +43,7 @@ import java.util.Locale
 object VoiceBus {
     var active by mutableStateOf(false)
     var toggle by mutableStateOf(0)
+    var stopHook: (() -> Unit)? = null
 }
 
 private const val RULE = "\n\n[Awaaz mode: jawab sirf is format mein do: pehle 1 se 2 chhote jumle Roman Urdu mein (apne kirdaar ke andaaz mein), phir nayi line par ||| likho, phir wahi jawab Devanagari lipi mein. Agar yaad rakhne layak baat ho to sab se aakhri line par [[YAAD: ...]] likho. Kuch aur mat likho.]"
@@ -298,9 +299,20 @@ fun VoiceScreen() {
     val again = remember { arrayOfNulls<() -> Unit>(1) }
     val empties = remember { intArrayOf(0) }
     val netFails = remember { intArrayOf(0) }
+    val busy = remember { intArrayOf(0) }
     val lang = remember { arrayOf("hi-IN") }
     val gen = remember { intArrayOf(0) }
     val lastSaid = remember { arrayOf("") }
+
+    fun setAuto(v: Boolean) {
+        auto = v
+        VoiceBus.active = v || state != 0
+        try {
+            if (v) ContextCompat.startForegroundService(ctx, Intent(ctx, KeepAliveService::class.java))
+            else ctx.stopService(Intent(ctx, KeepAliveService::class.java))
+        } catch (e: Exception) {
+        }
+    }
 
     fun done() {
         state = 0
@@ -355,8 +367,9 @@ fun VoiceScreen() {
         })
         tts[0] = t
         onDispose {
-            auto = false
+            setAuto(false)
             VoiceBus.active = false
+            VoiceBus.stopHook = null
             stopAll()
             t.shutdown()
             sr[0]?.destroy()
@@ -470,7 +483,7 @@ fun VoiceScreen() {
                 if (g == gen[0]) {
                     if (err) {
                         reply = out
-                        auto = false
+                        setAuto(false)
                         state = 0
                     } else {
                         val ex = Persona.extract(out)
@@ -532,12 +545,12 @@ fun VoiceScreen() {
     fun startListening() {
         if (key.isBlank()) {
             info = "Pehle Chat mein Gemini key daalo"
-            auto = false
+            setAuto(false)
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
             info = "Is phone mein awaaz pehchanne ki service nahi mili"
-            auto = false
+            setAuto(false)
             return
         }
         stopAll()
@@ -567,25 +580,36 @@ fun VoiceScreen() {
                         main.postDelayed({ again[0]?.invoke() }, 700)
                     } else {
                         state = 0
-                        auto = false
+                        setAuto(false)
                         netFails[0] = 0
                         lang[0] = "hi-IN"
                         info = "Awaaz ka masla (code $error). Internet ya Google Speech service check karein"
                     }
                     return
                 }
-                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                    empties[0]++
-                    if (auto && empties[0] < 4) {
-                        main.postDelayed({ again[0]?.invoke() }, 250)
+                if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO) {
+                    busy[0]++
+                    if (auto && busy[0] <= 6) {
+                        main.postDelayed({ again[0]?.invoke() }, 900)
                     } else {
                         state = 0
-                        auto = false
+                        setAuto(false)
+                        info = "Awaaz ka masla (code $error)"
+                    }
+                    return
+                }
+                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    empties[0]++
+                    if (auto && empties[0] < 60) {
+                        main.postDelayed({ again[0]?.invoke() }, 500)
+                    } else {
+                        state = 0
+                        setAuto(false)
                         info = "Kuch suna nahi, neeche mic dabao"
                     }
                 } else {
                     state = 0
-                    auto = false
+                    setAuto(false)
                     info = "Awaaz ka masla (code $error)"
                 }
             }
@@ -597,6 +621,7 @@ fun VoiceScreen() {
                 } else {
                     empties[0] = 0
                     netFails[0] = 0
+                    busy[0] = 0
                     ask(t)
                 }
             }
@@ -607,34 +632,47 @@ fun VoiceScreen() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang[0])
-        i.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 1100L)
-        i.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 800L)
+        i.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 2000L)
+        i.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 1500L)
         state = 1
         r.startListening(i)
     }
     again[0] = { if (auto) startListening() }
 
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startListening() else {
+        if (ok) {
+            setAuto(true)
+            startListening()
+        } else {
             info = "Mic ki ijazat chahiye"
-            auto = false
+            setAuto(false)
         }
     }
 
     fun onMic() {
         if (state != 0 || auto) {
-            auto = false
+            setAuto(false)
             stopAll()
             state = 0
             return
         }
-        auto = true
         empties[0] = 0
         netFails[0] = 0
+        busy[0] = 0
         lang[0] = "hi-IN"
         info = ""
-        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListening()
-        else perm.launch(Manifest.permission.RECORD_AUDIO)
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            setAuto(true)
+            startListening()
+        } else {
+            perm.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    VoiceBus.stopHook = {
+        setAuto(false)
+        stopAll()
+        state = 0
     }
 
     LaunchedEffect(VoiceBus.toggle) {
@@ -655,7 +693,7 @@ fun VoiceScreen() {
             info = "Pehle Chat mein Gemini key daalo"
             return
         }
-        auto = false
+        setAuto(false)
         val cur = entries.indexOf(sel)
         sel = entries[(cur + 1) % entries.size]
         prefs.edit().putString("vsel_" + ch.id, sel).apply()
@@ -699,7 +737,7 @@ fun VoiceScreen() {
             }
             Text(status, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             if (auto) {
-                Text("Baatcheet chal rahi hai. Rokne ke liye neeche ⏹ dabao", color = Color(0xFFC9BDF5), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+                Text("Baatcheet chal rahi hai. Background mein bhi chalegi. Rokne ke liye neeche ⏹ dabao", color = Color(0xFFC9BDF5), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
             }
             if (info.isNotBlank()) {
                 Text(info, color = Color(0xFFFFB3C4), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp))
